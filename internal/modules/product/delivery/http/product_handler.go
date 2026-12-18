@@ -28,45 +28,65 @@ func NewProductHandler(productUsecase *usecase.ProductUsecase) *ProductHandler {
 	return &ProductHandler{productUsecase: productUsecase}
 }
 
+// ProductVariantRequest defines JSON payload for product variant options.
+type ProductVariantRequest struct {
+	ID            *uuid.UUID        `json:"id,omitempty"`
+	SKU           string            `json:"sku"`
+	Barcode       string            `json:"barcode"`
+	CostPrice     decimal.Decimal   `json:"cost_price"`
+	SellingPrice  decimal.Decimal   `json:"selling_price"`
+	StockQuantity int               `json:"stock_quantity"`
+	MinStockAlert int               `json:"min_stock_alert"`
+	OptionValues  map[string]string `json:"option_values"`
+	IsDefault     bool              `json:"is_default"`
+}
+
 // CreateProductRequest defines JSON payload for product creation.
 type CreateProductRequest struct {
-	Name          string          `json:"name" example:"Smartphone Case Pro"`
-	SKU           string          `json:"sku" example:"CASE-001"`
-	QRCode        string          `json:"qr_code" example:"QR-CASE-001"`
-	Category      string          `json:"category" example:"Аксессуары"`
-	ImageURL      string          `json:"image_url" example:"/uploads/products/case.png"`
-	CostPrice     decimal.Decimal `json:"cost_price" example:"15.00"`
-	SellingPrice  decimal.Decimal `json:"selling_price" example:"25.00"`
-	StockQuantity int             `json:"stock_quantity" example:"50"`
-	MinStockAlert int             `json:"min_stock_alert" example:"5"`
+	Name          string                  `json:"name" example:"Smartphone Case Pro"`
+	SKU           string                  `json:"sku" example:"CASE-001"`
+	QRCode        string                  `json:"qr_code" example:"QR-CASE-001"`
+	Category      string                  `json:"category" example:"Аксессуары"`
+	ImageURL      string                  `json:"image_url" example:"/uploads/products/case.png"`
+	CostPrice     decimal.Decimal         `json:"cost_price" example:"15.00"`
+	SellingPrice  decimal.Decimal         `json:"selling_price" example:"25.00"`
+	StockQuantity int                     `json:"stock_quantity" example:"50"`
+	MinStockAlert int                     `json:"min_stock_alert" example:"5"`
+	Attributes    map[string]string       `json:"attributes,omitempty"`
+	HasVariants   bool                    `json:"has_variants"`
+	Variants      []ProductVariantRequest `json:"variants,omitempty"`
 }
 
 // UpdateProductRequest defines JSON payload for product update.
 type UpdateProductRequest struct {
-	Name          string          `json:"name" example:"Smartphone Case Pro (Black)"`
-	SKU           string          `json:"sku" example:"CASE-001"`
-	QRCode        string          `json:"qr_code" example:"QR-CASE-001"`
-	Category      string          `json:"category" example:"Аксессуары"`
-	ImageURL      string          `json:"image_url" example:"/uploads/products/case.png"`
-	CostPrice     decimal.Decimal `json:"cost_price" example:"16.00"`
-	SellingPrice  decimal.Decimal `json:"selling_price" example:"27.00"`
-	StockQuantity int             `json:"stock_quantity" example:"60"`
-	MinStockAlert int             `json:"min_stock_alert" example:"5"`
+	Name          string                  `json:"name" example:"Smartphone Case Pro (Black)"`
+	SKU           string                  `json:"sku" example:"CASE-001"`
+	QRCode        string                  `json:"qr_code" example:"QR-CASE-001"`
+	Category      string                  `json:"category" example:"Аксессуары"`
+	ImageURL      string                  `json:"image_url" example:"/uploads/products/case.png"`
+	CostPrice     decimal.Decimal         `json:"cost_price" example:"16.00"`
+	SellingPrice  decimal.Decimal         `json:"selling_price" example:"27.00"`
+	StockQuantity int                     `json:"stock_quantity" example:"60"`
+	MinStockAlert int                     `json:"min_stock_alert" example:"5"`
+	Attributes    map[string]string       `json:"attributes,omitempty"`
+	HasVariants   bool                    `json:"has_variants"`
+	Variants      []ProductVariantRequest `json:"variants,omitempty"`
 }
 
 // RestockProductRequest defines payload for restocking.
 type RestockProductRequest struct {
+	VariantID *uuid.UUID       `json:"variant_id,omitempty"`
 	Quantity  int              `json:"quantity" example:"10"`
 	CostPrice *decimal.Decimal `json:"cost_price,omitempty" example:"14.50"`
 }
 
 // ProductListResponse wraps paginated product items and overall warehouse profit.
 type ProductListResponse struct {
-	Items              []*usecase.ProductResponseDTO `json:"items"`
-	Total              int                           `json:"total" example:"100"`
-	TotalStockProfit   string                        `json:"total_stock_profit" example:"25000.00"` // Masked for seller
-	Limit              int                           `json:"limit" example:"20"`
-	Offset             int                           `json:"offset" example:"0"`
+	Items            []*usecase.ProductResponseDTO `json:"items"`
+	Total            int                           `json:"total" example:"100"`
+	TotalStockProfit string                        `json:"total_stock_profit" example:"25000.00"` // Masked for seller
+	Limit            int                           `json:"limit" example:"20"`
+	Offset           int                           `json:"offset" example:"0"`
 }
 
 // ListProducts godoc
@@ -156,14 +176,17 @@ func (h *ProductHandler) GetByQRCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	product, err := h.productUsecase.GetByQRCode(r.Context(), qrCode, callerRole)
+	product, _, err := h.productUsecase.GetVariantByBarcode(r.Context(), qrCode, callerRole)
 	if err != nil {
-		if errors.Is(err, domain.ErrProductNotFound) {
-			response.Error(w, http.StatusNotFound, "NOT_FOUND", "Product not found", nil)
+		product, err = h.productUsecase.GetByQRCode(r.Context(), qrCode, callerRole)
+		if err != nil {
+			if errors.Is(err, domain.ErrProductNotFound) {
+				response.Error(w, http.StatusNotFound, "NOT_FOUND", "Product not found", nil)
+				return
+			}
+			response.Error(w, http.StatusInternalServerError, "INTERNAL_ERROR", "Failed to get product by QR code", nil)
 			return
 		}
-		response.Error(w, http.StatusInternalServerError, "INTERNAL_ERROR", "Failed to get product by QR code", nil)
-		return
 	}
 
 	response.JSON(w, http.StatusOK, product)
@@ -201,6 +224,21 @@ func (h *ProductHandler) CreateProduct(w http.ResponseWriter, r *http.Request) {
 		SellingPrice:  req.SellingPrice,
 		StockQuantity: req.StockQuantity,
 		MinStockAlert: req.MinStockAlert,
+		Attributes:    req.Attributes,
+		HasVariants:   req.HasVariants,
+	}
+
+	for _, v := range req.Variants {
+		dto.Variants = append(dto.Variants, usecase.CreateProductVariantDTO{
+			SKU:           v.SKU,
+			Barcode:       v.Barcode,
+			CostPrice:     v.CostPrice,
+			SellingPrice:  v.SellingPrice,
+			StockQuantity: v.StockQuantity,
+			MinStockAlert: v.MinStockAlert,
+			OptionValues:  v.OptionValues,
+			IsDefault:     v.IsDefault,
+		})
 	}
 
 	product, err := h.productUsecase.CreateProduct(r.Context(), dto)
@@ -266,6 +304,22 @@ func (h *ProductHandler) UpdateProduct(w http.ResponseWriter, r *http.Request) {
 		SellingPrice:  req.SellingPrice,
 		StockQuantity: req.StockQuantity,
 		MinStockAlert: req.MinStockAlert,
+		Attributes:    req.Attributes,
+		HasVariants:   req.HasVariants,
+	}
+
+	for _, v := range req.Variants {
+		dto.Variants = append(dto.Variants, usecase.CreateProductVariantDTO{
+			ID:            v.ID,
+			SKU:           v.SKU,
+			Barcode:       v.Barcode,
+			CostPrice:     v.CostPrice,
+			SellingPrice:  v.SellingPrice,
+			StockQuantity: v.StockQuantity,
+			MinStockAlert: v.MinStockAlert,
+			OptionValues:  v.OptionValues,
+			IsDefault:     v.IsDefault,
+		})
 	}
 
 	product, err := h.productUsecase.UpdateProduct(r.Context(), dto)
@@ -323,6 +377,25 @@ func (h *ProductHandler) RestockProduct(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	if req.VariantID != nil && *req.VariantID != uuid.Nil {
+		variant, err := h.productUsecase.RestockVariant(r.Context(), *req.VariantID, req.Quantity, req.CostPrice)
+		if err != nil {
+			if errors.Is(err, domain.ErrInvalidQuantity) || errors.Is(err, domain.ErrInvalidPrice) {
+				response.Error(w, http.StatusBadRequest, "INVALID_RESTOCK", err.Error(), nil)
+				return
+			}
+			response.Error(w, http.StatusInternalServerError, "INTERNAL_ERROR", "Failed to restock variant", nil)
+			return
+		}
+		product, err := h.productUsecase.GetByID(r.Context(), prodID, "owner")
+		if err == nil {
+			response.JSON(w, http.StatusOK, product)
+			return
+		}
+		response.JSON(w, http.StatusOK, variant)
+		return
+	}
+
 	dto := usecase.RestockProductDTO{
 		ID:        prodID,
 		Quantity:  req.Quantity,
@@ -331,6 +404,10 @@ func (h *ProductHandler) RestockProduct(w http.ResponseWriter, r *http.Request) 
 
 	product, err := h.productUsecase.RestockProduct(r.Context(), dto)
 	if err != nil {
+		if errors.Is(err, domain.ErrVariantRequired) {
+			response.Error(w, http.StatusBadRequest, "VARIANT_REQUIRED", "Выберите модификацию для пополнения", nil)
+			return
+		}
 		if errors.Is(err, domain.ErrProductNotFound) {
 			response.Error(w, http.StatusNotFound, "NOT_FOUND", "Product not found", nil)
 			return
@@ -344,6 +421,49 @@ func (h *ProductHandler) RestockProduct(w http.ResponseWriter, r *http.Request) 
 	}
 
 	response.JSON(w, http.StatusOK, product)
+}
+
+// RestockVariant godoc
+// @Summary Restock Variant
+// @Description Replenish stock quantity of a specific product variant (Owner only).
+// @Tags Products
+// @Security BearerAuth
+// @Accept json
+// @Produce json
+// @Param id path string true "Variant UUID"
+// @Param request body RestockProductRequest true "Restock payload"
+// @Success 200 {object} usecase.ProductVariantResponseDTO
+// @Failure 400 {object} response.ErrorResponse
+// @Failure 401 {object} response.ErrorResponse
+// @Failure 403 {object} response.ErrorResponse
+// @Failure 404 {object} response.ErrorResponse
+// @Failure 500 {object} response.ErrorResponse
+// @Router /api/v1/products/variants/{id}/restock [post]
+func (h *ProductHandler) RestockVariant(w http.ResponseWriter, r *http.Request) {
+	idParam := chi.URLParam(r, "id")
+	varID, err := uuid.Parse(idParam)
+	if err != nil {
+		response.Error(w, http.StatusBadRequest, "INVALID_ID", "Invalid variant UUID format", nil)
+		return
+	}
+
+	var req RestockProductRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		response.Error(w, http.StatusBadRequest, "INVALID_REQUEST", "Malformed JSON body", nil)
+		return
+	}
+
+	variant, err := h.productUsecase.RestockVariant(r.Context(), varID, req.Quantity, req.CostPrice)
+	if err != nil {
+		if errors.Is(err, domain.ErrInvalidQuantity) || errors.Is(err, domain.ErrInvalidPrice) {
+			response.Error(w, http.StatusBadRequest, "INVALID_RESTOCK", err.Error(), nil)
+			return
+		}
+		response.Error(w, http.StatusInternalServerError, "INTERNAL_ERROR", "Failed to restock variant", nil)
+		return
+	}
+
+	response.JSON(w, http.StatusOK, variant)
 }
 
 // UploadImage godoc

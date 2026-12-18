@@ -12,6 +12,7 @@ import (
 // CartItemInput represents product selection for atomic checkout.
 type CartItemInput struct {
 	ProductID uuid.UUID
+	VariantID *uuid.UUID
 	Quantity  int
 	UnitPrice *decimal.Decimal // Optional custom price set by seller/cashier
 }

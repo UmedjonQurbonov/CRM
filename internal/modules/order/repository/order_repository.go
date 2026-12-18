@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -52,7 +53,14 @@ func (r *PostgresOrderRepository) CreateOrderTx(
 		UPDATE products
 		SET stock_quantity = stock_quantity - $1, updated_at = NOW()
 		WHERE id = $2 AND stock_quantity >= $1 AND is_active = TRUE
-		RETURNING id, name, cost_price, selling_price
+		RETURNING id, name, cost_price, selling_price, has_variants
+	`
+
+	updateVariantStockQuery := `
+		UPDATE product_variants
+		SET stock_quantity = stock_quantity - $1, updated_at = NOW()
+		WHERE id = $2 AND stock_quantity >= $1 AND is_active = TRUE
+		RETURNING id, product_id, cost_price, selling_price, COALESCE(option_values, '{}'::jsonb)
 	`
 
 	for _, item := range cartItems {
@@ -61,19 +69,101 @@ func (r *PostgresOrderRepository) CreateOrderTx(
 			prodName     string
 			costPrice    decimal.Decimal
 			sellingPrice decimal.Decimal
+			varID        *uuid.UUID
+			varTitle     string
 		)
 
-		err := tx.QueryRow(ctx, updateStockQuery, item.Quantity, item.ProductID).Scan(
-			&prodID,
-			&prodName,
-			&costPrice,
-			&sellingPrice,
-		)
-		if err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return nil, domain.ErrInsufficientStock
+		if item.VariantID != nil && *item.VariantID != uuid.Nil {
+			var optsJSON []byte
+			var parentProdID uuid.UUID
+			err := tx.QueryRow(ctx, updateVariantStockQuery, item.Quantity, *item.VariantID).Scan(
+				&varID,
+				&parentProdID,
+				&costPrice,
+				&sellingPrice,
+				&optsJSON,
+			)
+			if err != nil {
+				if errors.Is(err, pgx.ErrNoRows) {
+					return nil, domain.ErrInsufficientStock
+				}
+				return nil, fmt.Errorf("failed to deduct stock for variant %s: %w", item.VariantID, err)
 			}
-			return nil, fmt.Errorf("failed to deduct stock for product %s: %w", item.ProductID, err)
+
+			// Decrement parent product total stock and get product name.
+			// The total must cover the sale too, so stock never goes negative.
+			err = tx.QueryRow(ctx, `
+				UPDATE products
+				SET stock_quantity = stock_quantity - $1, updated_at = NOW()
+				WHERE id = $2 AND stock_quantity >= $1 AND is_active = TRUE
+				RETURNING id, name
+			`, item.Quantity, parentProdID).Scan(&prodID, &prodName)
+			if err != nil {
+				if errors.Is(err, pgx.ErrNoRows) {
+					return nil, domain.ErrInsufficientStock
+				}
+				return nil, fmt.Errorf("failed to deduct total stock for product %s: %w", parentProdID, err)
+			}
+
+			// Format variant title from option_values
+			if len(optsJSON) > 0 {
+				var opts map[string]string
+				if err := json.Unmarshal(optsJSON, &opts); err == nil && len(opts) > 0 {
+					var parts []string
+					for k, v := range opts {
+						parts = append(parts, fmt.Sprintf("%s: %s", k, v))
+					}
+					varTitle = strings.Join(parts, ", ")
+				}
+			}
+		} else {
+			var hasVariants bool
+			err := tx.QueryRow(ctx, updateStockQuery, item.Quantity, item.ProductID).Scan(
+				&prodID,
+				&prodName,
+				&costPrice,
+				&sellingPrice,
+				&hasVariants,
+			)
+			if err != nil {
+				if errors.Is(err, pgx.ErrNoRows) {
+					return nil, domain.ErrInsufficientStock
+				}
+				return nil, fmt.Errorf("failed to deduct stock for product %s: %w", item.ProductID, err)
+			}
+			// A product with variants must be sold through a concrete variant,
+			// otherwise the total stock would drift away from the variants' stock.
+			if hasVariants {
+				return nil, domain.ErrVariantRequired
+			}
+
+			// Also decrement the default variant (simple products sell through it).
+			// Lock it first so a missing variant and a short stock can be told apart.
+			var defVarID uuid.UUID
+			var defVarStock int
+			err = tx.QueryRow(ctx, `
+				SELECT id, stock_quantity FROM product_variants
+				WHERE product_id = $1 AND is_default = TRUE AND is_active = TRUE
+				LIMIT 1
+				FOR UPDATE
+			`, item.ProductID).Scan(&defVarID, &defVarStock)
+			switch {
+			case errors.Is(err, pgx.ErrNoRows):
+				// Legacy product without a default variant: product stock alone is tracked.
+			case err != nil:
+				return nil, fmt.Errorf("failed to lock default variant for product %s: %w", item.ProductID, err)
+			case defVarStock < item.Quantity:
+				return nil, domain.ErrInsufficientStock
+			default:
+				if _, err := tx.Exec(ctx, `
+					UPDATE product_variants
+					SET stock_quantity = stock_quantity - $1, updated_at = NOW()
+					WHERE id = $2
+				`, item.Quantity, defVarID); err != nil {
+					return nil, fmt.Errorf("failed to deduct default variant stock: %w", err)
+				}
+				varID = &defVarID
+			}
 		}
 
 		// Use custom price if provided by seller/cashier, otherwise use product's selling price
@@ -91,7 +181,9 @@ func (r *PostgresOrderRepository) CreateOrderTx(
 			ID:            uuid.New(),
 			OrderID:       orderID,
 			ProductID:     prodID,
+			VariantID:     varID,
 			ProductName:   prodName,
+			VariantTitle:  varTitle,
 			Quantity:      item.Quantity,
 			UnitPrice:     unitPrice,
 			UnitCostPrice: costPrice,
@@ -147,9 +239,10 @@ func (r *PostgresOrderRepository) CreateOrderTx(
 	// 4. Batch insert order items
 	insertItemQuery := `
 		INSERT INTO order_items (
-			id, order_id, product_id, quantity, unit_price, unit_cost_price, subtotal
+			id, order_id, product_id, variant_id, variant_title_snapshot,
+			quantity, unit_price, unit_cost_price, subtotal
 		)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 	`
 
 	for _, oi := range order.Items {
@@ -157,6 +250,8 @@ func (r *PostgresOrderRepository) CreateOrderTx(
 			oi.ID,
 			oi.OrderID,
 			oi.ProductID,
+			oi.VariantID,
+			oi.VariantTitle,
 			oi.Quantity,
 			oi.UnitPrice,
 			oi.UnitCostPrice,
@@ -220,8 +315,8 @@ func (r *PostgresOrderRepository) RefundOrderTx(ctx context.Context, orderID uui
 
 	// 2. Fetch order items
 	itemsQuery := `
-		SELECT oi.id, oi.order_id, oi.product_id, COALESCE(p.name, ''),
-		       oi.quantity, oi.unit_price, oi.unit_cost_price, oi.subtotal
+		SELECT oi.id, oi.order_id, oi.product_id, oi.variant_id, COALESCE(oi.variant_title_snapshot, ''),
+		       COALESCE(p.name, ''), oi.quantity, oi.unit_price, oi.unit_cost_price, oi.subtotal
 		FROM order_items oi
 		LEFT JOIN products p ON p.id = oi.product_id
 		WHERE oi.order_id = $1
@@ -240,6 +335,8 @@ func (r *PostgresOrderRepository) RefundOrderTx(ctx context.Context, orderID uui
 			&item.ID,
 			&item.OrderID,
 			&item.ProductID,
+			&item.VariantID,
+			&item.VariantTitle,
 			&item.ProductName,
 			&item.Quantity,
 			&item.UnitPrice,
@@ -255,7 +352,7 @@ func (r *PostgresOrderRepository) RefundOrderTx(ctx context.Context, orderID uui
 	}
 	rows.Close()
 
-	// 3. Restore product stock quantities
+	// 3. Restore product and variant stock quantities
 	restoreStockQuery := `
 		UPDATE products
 		SET stock_quantity = stock_quantity + $1, updated_at = NOW()
@@ -266,6 +363,23 @@ func (r *PostgresOrderRepository) RefundOrderTx(ctx context.Context, orderID uui
 		_, err := tx.Exec(ctx, restoreStockQuery, item.Quantity, item.ProductID)
 		if err != nil {
 			return nil, fmt.Errorf("failed to restore stock for product %s: %w", item.ProductID, err)
+		}
+
+		if item.VariantID != nil && *item.VariantID != uuid.Nil {
+			_, err = tx.Exec(ctx, `
+				UPDATE product_variants
+				SET stock_quantity = stock_quantity + $1, updated_at = NOW()
+				WHERE id = $2
+			`, item.Quantity, *item.VariantID)
+			if err != nil {
+				return nil, fmt.Errorf("failed to restore stock for variant %s: %w", item.VariantID, err)
+			}
+		} else {
+			_, _ = tx.Exec(ctx, `
+				UPDATE product_variants
+				SET stock_quantity = stock_quantity + $1, updated_at = NOW()
+				WHERE product_id = $2 AND is_default = TRUE
+			`, item.Quantity, item.ProductID)
 		}
 	}
 
@@ -324,8 +438,8 @@ func (r *PostgresOrderRepository) GetByID(ctx context.Context, id uuid.UUID) (*d
 
 	// Fetch items
 	itemsQuery := `
-		SELECT oi.id, oi.order_id, oi.product_id, COALESCE(p.name, ''),
-		       oi.quantity, oi.unit_price, oi.unit_cost_price, oi.subtotal
+		SELECT oi.id, oi.order_id, oi.product_id, oi.variant_id, COALESCE(oi.variant_title_snapshot, ''),
+		       COALESCE(p.name, ''), oi.quantity, oi.unit_price, oi.unit_cost_price, oi.subtotal
 		FROM order_items oi
 		LEFT JOIN products p ON p.id = oi.product_id
 		WHERE oi.order_id = $1
@@ -343,6 +457,8 @@ func (r *PostgresOrderRepository) GetByID(ctx context.Context, id uuid.UUID) (*d
 			&item.ID,
 			&item.OrderID,
 			&item.ProductID,
+			&item.VariantID,
+			&item.VariantTitle,
 			&item.ProductName,
 			&item.Quantity,
 			&item.UnitPrice,
@@ -453,8 +569,8 @@ func (r *PostgresOrderRepository) List(ctx context.Context, filter usecase.Order
 	// Hydrate items for each order in list
 	for _, o := range orders {
 		itemsQuery := `
-			SELECT oi.id, oi.order_id, oi.product_id, COALESCE(p.name, ''),
-			       oi.quantity, oi.unit_price, oi.unit_cost_price, oi.subtotal
+			SELECT oi.id, oi.order_id, oi.product_id, oi.variant_id, COALESCE(oi.variant_title_snapshot, ''),
+			       COALESCE(p.name, ''), oi.quantity, oi.unit_price, oi.unit_cost_price, oi.subtotal
 			FROM order_items oi
 			LEFT JOIN products p ON p.id = oi.product_id
 			WHERE oi.order_id = $1
@@ -467,6 +583,8 @@ func (r *PostgresOrderRepository) List(ctx context.Context, filter usecase.Order
 					&item.ID,
 					&item.OrderID,
 					&item.ProductID,
+					&item.VariantID,
+					&item.VariantTitle,
 					&item.ProductName,
 					&item.Quantity,
 					&item.UnitPrice,

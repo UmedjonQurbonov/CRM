@@ -51,8 +51,18 @@ func (u *OrderUsecase) Checkout(
 		if item.UnitPrice != nil && item.UnitPrice.IsNegative() {
 			return nil, domain.ErrValidation
 		}
+		var variantID *uuid.UUID
+		if item.VariantID != nil && *item.VariantID != "" {
+			vID, err := uuid.Parse(*item.VariantID)
+			if err != nil || vID == uuid.Nil {
+				return nil, domain.ErrValidation
+			}
+			variantID = &vID
+		}
+
 		cartInputs = append(cartInputs, CartItemInput{
 			ProductID: prodID,
+			VariantID: variantID,
 			Quantity:  item.Quantity,
 			UnitPrice: item.UnitPrice,
 		})

@@ -10,4 +10,5 @@ var (
 	ErrEmptyCart            = errors.New("cart cannot be empty")
 	ErrForbidden            = errors.New("access to order is forbidden")
 	ErrValidation           = errors.New("order validation failed")
+	ErrVariantRequired      = errors.New("product has variants: variant_id is required")
 )

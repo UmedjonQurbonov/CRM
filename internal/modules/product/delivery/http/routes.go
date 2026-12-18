@@ -20,6 +20,7 @@ func RegisterRoutes(
 		pr.Get("/products", handler.ListProducts)
 		pr.Get("/products/", handler.ListProducts)
 		pr.Get("/products/by-qr/{code}", handler.GetByQRCode)
+		pr.Get("/products/scan/{code}", handler.GetByQRCode)
 
 		// Accessible exclusively to Owner
 		pr.Group(func(ownerRouter chi.Router) {
@@ -32,6 +33,8 @@ func RegisterRoutes(
 			ownerRouter.Put("/products/{id}/", handler.UpdateProduct)
 			ownerRouter.Post("/products/{id}/restock", handler.RestockProduct)
 			ownerRouter.Post("/products/{id}/restock/", handler.RestockProduct)
+			ownerRouter.Post("/products/variants/{id}/restock", handler.RestockVariant)
+			ownerRouter.Post("/products/variants/{id}/restock/", handler.RestockVariant)
 			ownerRouter.Post("/products/{id}/image", handler.UploadProductImage)
 			ownerRouter.Post("/products/{id}/image/", handler.UploadProductImage)
 			ownerRouter.Get("/products/{id}/qr-image", handler.GenerateQRCodePNG)

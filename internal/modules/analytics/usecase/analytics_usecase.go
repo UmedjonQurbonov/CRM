@@ -25,27 +25,27 @@ func NewAnalyticsUsecase(analyticsRepo AnalyticsRepository) *AnalyticsUsecase {
 // ParseDateRange parses or sets defaults for a reporting period.
 // Defaults to the current month: from 1st day (00:00:00) to end of current day (23:59:59).
 func ParseDateRange(fromStr, toStr string) (time.Time, time.Time, string, string, error) {
-	now := time.Now().UTC()
+	now := time.Now().In(time.Local)
 	var fromDate, toDate time.Time
 
 	if strings.TrimSpace(fromStr) == "" {
-		fromDate = time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+		fromDate = time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.Local)
 	} else {
-		parsed, err := time.Parse("2006-01-02", strings.TrimSpace(fromStr))
+		parsed, err := time.ParseInLocation("2006-01-02", strings.TrimSpace(fromStr), time.Local)
 		if err != nil {
 			return time.Time{}, time.Time{}, "", "", domain.ErrValidation
 		}
-		fromDate = time.Date(parsed.Year(), parsed.Month(), parsed.Day(), 0, 0, 0, 0, time.UTC)
+		fromDate = parsed
 	}
 
 	if strings.TrimSpace(toStr) == "" {
-		toDate = time.Date(now.Year(), now.Month(), now.Day(), 23, 59, 59, 999999999, time.UTC)
+		toDate = time.Date(now.Year(), now.Month(), now.Day(), 23, 59, 59, 999999999, time.Local)
 	} else {
-		parsed, err := time.Parse("2006-01-02", strings.TrimSpace(toStr))
+		parsed, err := time.ParseInLocation("2006-01-02", strings.TrimSpace(toStr), time.Local)
 		if err != nil {
 			return time.Time{}, time.Time{}, "", "", domain.ErrValidation
 		}
-		toDate = time.Date(parsed.Year(), parsed.Month(), parsed.Day(), 23, 59, 59, 999999999, time.UTC)
+		toDate = time.Date(parsed.Year(), parsed.Month(), parsed.Day(), 23, 59, 59, 999999999, time.Local)
 	}
 
 	if fromDate.After(toDate) {

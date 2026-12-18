@@ -65,6 +65,10 @@ func (h *OrderHandler) Checkout(w http.ResponseWriter, r *http.Request) {
 			response.Error(w, http.StatusConflict, "INSUFFICIENT_STOCK", "One or more products have insufficient stock", nil)
 			return
 		}
+		if errors.Is(err, domain.ErrVariantRequired) {
+			response.Error(w, http.StatusBadRequest, "VARIANT_REQUIRED", "Выберите модификацию товара", nil)
+			return
+		}
 		if errors.Is(err, domain.ErrEmptyCart) || errors.Is(err, domain.ErrInvalidPaymentMethod) || errors.Is(err, domain.ErrValidation) {
 			response.Error(w, http.StatusBadRequest, "VALIDATION_FAILED", err.Error(), nil)
 			return
@@ -116,14 +120,14 @@ func (h *OrderHandler) ListOrders(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if startParam := r.URL.Query().Get("start_date"); startParam != "" {
-		if t, err := time.Parse("2006-01-02", startParam); err == nil {
+		if t, err := time.ParseInLocation("2006-01-02", startParam, time.Local); err == nil {
 			filter.StartDate = &t
 		}
 	}
 
 	if endParam := r.URL.Query().Get("end_date"); endParam != "" {
-		if t, err := time.Parse("2006-01-02", endParam); err == nil {
-			endOfDay := t.Add(23*time.Hour + 59*time.Minute + 59*time.Second)
+		if t, err := time.ParseInLocation("2006-01-02", endParam, time.Local); err == nil {
+			endOfDay := t.AddDate(0, 0, 1).Add(-time.Nanosecond)
 			filter.EndDate = &endOfDay
 		}
 	}

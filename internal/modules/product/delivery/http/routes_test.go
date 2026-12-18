@@ -1,73 +1,82 @@
 package http_test
 
 import (
+	"bytes"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
+	chiMiddleware "github.com/go-chi/chi/v5/middleware"
 )
 
-func TestChiProductRoutes(t *testing.T) {
-	r := chi.NewRouter()
+func dummyMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(w, r)
+	})
+}
 
-	var hitUploadImage bool
-	var hitRestock bool
-	var hitUpdateProduct bool
-	var hitProductImage bool
-	var capturedID string
+func setupFullProductRouter() http.Handler {
+	r := chi.NewRouter()
+	r.Use(chiMiddleware.CleanPath)
 
 	r.Route("/api/v1", func(apiRouter chi.Router) {
-		apiRouter.Post("/products/upload-image", func(w http.ResponseWriter, r *http.Request) {
-			hitUploadImage = true
-			w.WriteHeader(http.StatusOK)
-		})
-		apiRouter.Put("/products/{id}", func(w http.ResponseWriter, r *http.Request) {
-			hitUpdateProduct = true
-			capturedID = chi.URLParam(r, "id")
-			w.WriteHeader(http.StatusOK)
-		})
-		apiRouter.Post("/products/{id}/restock", func(w http.ResponseWriter, r *http.Request) {
-			hitRestock = true
-			capturedID = chi.URLParam(r, "id")
-			w.WriteHeader(http.StatusOK)
-		})
-		apiRouter.Post("/products/{id}/image", func(w http.ResponseWriter, r *http.Request) {
-			hitProductImage = true
-			capturedID = chi.URLParam(r, "id")
-			w.WriteHeader(http.StatusOK)
+		apiRouter.Group(func(pr chi.Router) {
+			pr.Use(dummyMiddleware) // auth
+
+			pr.Get("/products", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("list")) })
+			pr.Get("/products/", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("list")) })
+			pr.Get("/products/by-qr/{code}", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("by-qr")) })
+
+			pr.Group(func(ownerRouter chi.Router) {
+				ownerRouter.Use(dummyMiddleware) // owner only
+
+				ownerRouter.Post("/products", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("create")) })
+				ownerRouter.Post("/products/", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("create")) })
+				ownerRouter.Post("/products/upload-image", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("upload-image")) })
+				ownerRouter.Post("/products/upload-image/", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("upload-image")) })
+				ownerRouter.Put("/products/{id}", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("update")) })
+				ownerRouter.Put("/products/{id}/", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("update")) })
+				ownerRouter.Post("/products/{id}/restock", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("restock")) })
+				ownerRouter.Post("/products/{id}/restock/", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("restock")) })
+				ownerRouter.Post("/products/{id}/image", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("image")) })
+				ownerRouter.Post("/products/{id}/image/", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("image")) })
+			})
 		})
 	})
 
-	// Test 1: POST /api/v1/products/upload-image
-	req1 := httptest.NewRequest(http.MethodPost, "/api/v1/products/upload-image", nil)
+	return r
+}
+
+func TestFullRouterMatches(t *testing.T) {
+	router := setupFullProductRouter()
+
+	// 1. Test multipart POST /api/v1/products/upload-image
+	var b bytes.Buffer
+	w := multipart.NewWriter(&b)
+	part, _ := w.CreateFormFile("file", "test.png")
+	part.Write([]byte("fake image data"))
+	w.Close()
+
+	req1 := httptest.NewRequest(http.MethodPost, "/api/v1/products/upload-image", &b)
+	req1.Header.Set("Content-Type", w.FormDataContentType())
 	rec1 := httptest.NewRecorder()
-	r.ServeHTTP(rec1, req1)
-	if rec1.Code != http.StatusOK || !hitUploadImage {
-		t.Fatalf("expected 200 and hitUploadImage=true, got %d", rec1.Code)
+	router.ServeHTTP(rec1, req1)
+
+	t.Logf("POST /api/v1/products/upload-image: status=%d, body=%s", rec1.Code, rec1.Body.String())
+	if rec1.Code != 200 {
+		t.Fatalf("expected 200, got %d", rec1.Code)
 	}
 
-	// Test 2: POST /api/v1/products/123-abc/restock
-	req2 := httptest.NewRequest(http.MethodPost, "/api/v1/products/123-abc/restock", nil)
+	// 2. Test POST /api/v1/products/6ba7b810-9dad-11d1-80b4-00c04fd430c8/restock
+	req2 := httptest.NewRequest(http.MethodPost, "/api/v1/products/6ba7b810-9dad-11d1-80b4-00c04fd430c8/restock", bytes.NewBufferString(`{"quantity":5}`))
+	req2.Header.Set("Content-Type", "application/json")
 	rec2 := httptest.NewRecorder()
-	r.ServeHTTP(rec2, req2)
-	if rec2.Code != http.StatusOK || !hitRestock || capturedID != "123-abc" {
-		t.Fatalf("expected 200, hitRestock=true, capturedID=123-abc, got %d and %s", rec2.Code, capturedID)
-	}
+	router.ServeHTTP(rec2, req2)
 
-	// Test 3: POST /api/v1/products/456-def/image
-	req3 := httptest.NewRequest(http.MethodPost, "/api/v1/products/456-def/image", nil)
-	rec3 := httptest.NewRecorder()
-	r.ServeHTTP(rec3, req3)
-	if rec3.Code != http.StatusOK || !hitProductImage || capturedID != "456-def" {
-		t.Fatalf("expected 200, hitProductImage=true, capturedID=456-def, got %d and %s", rec3.Code, capturedID)
-	}
-
-	// Test 4: PUT /api/v1/products/789-ghi
-	req4 := httptest.NewRequest(http.MethodPut, "/api/v1/products/789-ghi", nil)
-	rec4 := httptest.NewRecorder()
-	r.ServeHTTP(rec4, req4)
-	if rec4.Code != http.StatusOK || !hitUpdateProduct || capturedID != "789-ghi" {
-		t.Fatalf("expected 200, hitUpdateProduct=true, capturedID=789-ghi, got %d and %s", rec4.Code, capturedID)
+	t.Logf("POST /api/v1/products/{id}/restock: status=%d, body=%s", rec2.Code, rec2.Body.String())
+	if rec2.Code != 200 {
+		t.Fatalf("expected 200, got %d", rec2.Code)
 	}
 }

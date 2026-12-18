@@ -129,13 +129,13 @@ func (h *ExpenseHandler) ListExpenses(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if fromParam := r.URL.Query().Get("from_date"); fromParam != "" {
-		if t, err := time.Parse("2006-01-02", fromParam); err == nil {
+		if t, err := time.ParseInLocation("2006-01-02", fromParam, time.Local); err == nil {
 			filter.FromDate = &t
 		}
 	}
 
 	if toParam := r.URL.Query().Get("to_date"); toParam != "" {
-		if t, err := time.Parse("2006-01-02", toParam); err == nil {
+		if t, err := time.ParseInLocation("2006-01-02", toParam, time.Local); err == nil {
 			filter.ToDate = &t
 		}
 	}

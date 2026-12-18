@@ -23,5 +23,8 @@ type SessionRepository interface {
 	CreateSession(ctx context.Context, session *domain.RefreshSession) error
 	GetSessionByTokenHash(ctx context.Context, tokenHash string) (*domain.RefreshSession, error)
 	DeleteSession(ctx context.Context, tokenHash string) error
+	// ConsumeSession atomically deletes and returns the session, so a refresh
+	// token can be exchanged only once even under concurrent requests.
+	ConsumeSession(ctx context.Context, tokenHash string) (*domain.RefreshSession, error)
 	DeleteUserSessions(ctx context.Context, userID uuid.UUID) error
 }

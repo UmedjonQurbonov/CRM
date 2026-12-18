@@ -36,7 +36,9 @@ type OrderItem struct {
 	ID            uuid.UUID
 	OrderID       uuid.UUID
 	ProductID     uuid.UUID
+	VariantID     *uuid.UUID
 	ProductName   string
+	VariantTitle  string
 	Quantity      int
 	UnitPrice     decimal.Decimal
 	UnitCostPrice decimal.Decimal

@@ -7,9 +7,10 @@ import (
 	"github.com/shopspring/decimal"
 )
 
-// CartItemDTO defines product item in checkout request with optional custom selling price.
+// CartItemDTO defines product item in checkout request with optional custom selling price and variant.
 type CartItemDTO struct {
 	ProductID string           `json:"product_id" example:"6ba7b810-9dad-11d1-80b4-00c04fd430c8"`
+	VariantID *string          `json:"variant_id,omitempty" example:"8ba7b810-9dad-11d1-80b4-00c04fd430c9"`
 	Quantity  int              `json:"quantity" example:"2"`
 	UnitPrice *decimal.Decimal `json:"unit_price,omitempty" example:"23.50"` // Optional custom price set by seller
 }
@@ -22,12 +23,14 @@ type CheckoutRequestDTO struct {
 
 // OrderItemResponseDTO represents an item in an order receipt.
 type OrderItemResponseDTO struct {
-	ID          string `json:"id" example:"7ca7b810-9dad-11d1-80b4-00c04fd430c9"`
-	ProductID   string `json:"product_id" example:"6ba7b810-9dad-11d1-80b4-00c04fd430c8"`
-	ProductName string `json:"product_name" example:"Sony WH-1000XM5"`
-	Quantity    int    `json:"quantity" example:"2"`
-	UnitPrice   string `json:"unit_price" example:"399.99"`
-	Subtotal    string `json:"subtotal" example:"799.98"`
+	ID           string  `json:"id" example:"7ca7b810-9dad-11d1-80b4-00c04fd430c9"`
+	ProductID    string  `json:"product_id" example:"6ba7b810-9dad-11d1-80b4-00c04fd430c8"`
+	VariantID    *string `json:"variant_id,omitempty" example:"8ba7b810-9dad-11d1-80b4-00c04fd430c9"`
+	ProductName  string  `json:"product_name" example:"Sony WH-1000XM5"`
+	VariantTitle string  `json:"variant_title,omitempty" example:"XL, Черный"`
+	Quantity     int     `json:"quantity" example:"2"`
+	UnitPrice    string  `json:"unit_price" example:"399.99"`
+	Subtotal     string  `json:"subtotal" example:"799.98"`
 }
 
 // OrderResponseDTO represents order output.
@@ -48,13 +51,20 @@ type OrderResponseDTO struct {
 func ToOrderResponseDTO(o *domain.Order) *OrderResponseDTO {
 	items := make([]OrderItemResponseDTO, 0, len(o.Items))
 	for _, item := range o.Items {
+		var varIDStr *string
+		if item.VariantID != nil {
+			str := item.VariantID.String()
+			varIDStr = &str
+		}
 		items = append(items, OrderItemResponseDTO{
-			ID:          item.ID.String(),
-			ProductID:   item.ProductID.String(),
-			ProductName: item.ProductName,
-			Quantity:    item.Quantity,
-			UnitPrice:   item.UnitPrice.StringFixed(2),
-			Subtotal:    item.Subtotal.StringFixed(2),
+			ID:           item.ID.String(),
+			ProductID:    item.ProductID.String(),
+			VariantID:    varIDStr,
+			ProductName:  item.ProductName,
+			VariantTitle: item.VariantTitle,
+			Quantity:     item.Quantity,
+			UnitPrice:    item.UnitPrice.StringFixed(2),
+			Subtotal:     item.Subtotal.StringFixed(2),
 		})
 	}
 

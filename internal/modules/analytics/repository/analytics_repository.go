@@ -51,7 +51,10 @@ func (r *PostgresAnalyticsRepository) GetPLSummary(ctx context.Context, fromDate
 		WHERE expense_date >= $1::date AND expense_date <= $2::date
 	`
 
-	err = r.pool.QueryRow(ctx, expensesQuery, fromDate, toDate).Scan(&summary.TotalExpenses)
+	err = r.pool.QueryRow(ctx, expensesQuery,
+		fromDate.Format("2006-01-02"),
+		toDate.Format("2006-01-02"),
+	).Scan(&summary.TotalExpenses)
 	if err != nil {
 		return nil, fmt.Errorf("failed to aggregate expenses for P&L: %w", err)
 	}

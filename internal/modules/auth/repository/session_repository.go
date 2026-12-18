@@ -77,6 +77,34 @@ func (r *PostgresSessionRepository) GetSessionByTokenHash(ctx context.Context, t
 	return &s, nil
 }
 
+// ConsumeSession atomically removes the session and returns it. Two concurrent
+// refreshes with the same token cannot both succeed: only one DELETE returns the row.
+func (r *PostgresSessionRepository) ConsumeSession(ctx context.Context, tokenHash string) (*domain.RefreshSession, error) {
+	query := `
+		DELETE FROM refresh_sessions
+		WHERE token_hash = $1
+		RETURNING id, user_id, token_hash, COALESCE(device_info, ''), expires_at, created_at
+	`
+
+	var s domain.RefreshSession
+	err := r.pool.QueryRow(ctx, query, tokenHash).Scan(
+		&s.ID,
+		&s.UserID,
+		&s.TokenHash,
+		&s.DeviceInfo,
+		&s.ExpiresAt,
+		&s.CreatedAt,
+	)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, domain.ErrSessionNotFound
+		}
+		return nil, fmt.Errorf("failed to consume refresh session: %w", err)
+	}
+
+	return &s, nil
+}
+
 func (r *PostgresSessionRepository) DeleteSession(ctx context.Context, tokenHash string) error {
 	query := `
 		DELETE FROM refresh_sessions

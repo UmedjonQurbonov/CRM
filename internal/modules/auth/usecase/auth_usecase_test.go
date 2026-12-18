@@ -125,6 +125,15 @@ func (m *mockSessionRepo) DeleteSession(ctx context.Context, tokenHash string) e
 	return nil
 }
 
+func (m *mockSessionRepo) ConsumeSession(ctx context.Context, tokenHash string) (*domain.RefreshSession, error) {
+	s, ok := m.sessions[tokenHash]
+	if !ok {
+		return nil, domain.ErrSessionNotFound
+	}
+	delete(m.sessions, tokenHash)
+	return s, nil
+}
+
 func (m *mockSessionRepo) DeleteUserSessions(ctx context.Context, userID uuid.UUID) error {
 	for k, v := range m.sessions {
 		if v.UserID == userID {
@@ -238,6 +247,11 @@ func TestAuthUsecase_RefreshToken_Rotation(t *testing.T) {
 	// Verify old session was deleted
 	if _, exists := sessionRepo.sessions[tokenHash]; exists {
 		t.Error("expected old session to be deleted after rotation")
+	}
+
+	// The same refresh token must not work a second time
+	if _, err := usecase.RefreshToken(ctx, rawRefreshToken, "Mobile"); err != domain.ErrUnauthorized {
+		t.Errorf("expected reused refresh token to be rejected with ErrUnauthorized, got %v", err)
 	}
 
 	// Verify new session exists

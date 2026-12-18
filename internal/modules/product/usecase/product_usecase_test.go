@@ -64,6 +64,18 @@ func (m *mockProductRepo) GetByQRCode(ctx context.Context, qrCode string) (*doma
 	return p, nil
 }
 
+func (m *mockProductRepo) GetVariantByBarcode(ctx context.Context, barcode string) (*domain.Product, *domain.ProductVariant, error) {
+	p, err := m.GetByQRCode(ctx, barcode)
+	if err != nil {
+		return nil, nil, err
+	}
+	var v *domain.ProductVariant
+	if len(p.Variants) > 0 {
+		v = &p.Variants[0]
+	}
+	return p, v, nil
+}
+
 func (m *mockProductRepo) List(ctx context.Context, filter ProductFilter) ([]*domain.Product, int, error) {
 	var result []*domain.Product
 	for _, p := range m.byID {
@@ -114,6 +126,22 @@ func (m *mockProductRepo) Restock(ctx context.Context, id uuid.UUID, addedQty in
 	}
 	existing.UpdatedAt = time.Now()
 	return existing, nil
+}
+
+func (m *mockProductRepo) RestockVariant(ctx context.Context, variantID uuid.UUID, addedQty int, newCostPrice *decimal.Decimal) (*domain.ProductVariant, error) {
+	for _, p := range m.byID {
+		for i := range p.Variants {
+			if p.Variants[i].ID == variantID {
+				p.Variants[i].StockQuantity += addedQty
+				if newCostPrice != nil {
+					p.Variants[i].CostPrice = *newCostPrice
+				}
+				p.StockQuantity += addedQty
+				return &p.Variants[i], nil
+			}
+		}
+	}
+	return nil, domain.ErrProductNotFound
 }
 
 func (m *mockProductRepo) UpdateImage(ctx context.Context, id uuid.UUID, imageURL string) error {
@@ -439,5 +467,112 @@ func TestProductUsecase_NewFeatures(t *testing.T) {
 	}
 	if !sellerProfit.IsZero() {
 		t.Errorf("expected seller to get 0.00 for total stock profit, got %v", sellerProfit)
+	}
+}
+
+// Editing a simple product must carry the new price, stock and codes into its
+// default variant, because the POS sells through that variant.
+func TestUpdateSimpleProductMirrorsDefaultVariant(t *testing.T) {
+	repo := newMockProductRepo()
+	uc := NewProductUsecase(repo)
+	ctx := context.Background()
+
+	defaultID := uuid.New()
+	p := &domain.Product{
+		Name:          "Чехол",
+		SKU:           "CASE-1",
+		QRCode:        "QR-CASE-1",
+		CostPrice:     decimal.NewFromInt(10),
+		SellingPrice:  decimal.NewFromInt(20),
+		StockQuantity: 5,
+		MinStockAlert: 2,
+		Variants: []domain.ProductVariant{{
+			ID: defaultID, SKU: "CASE-1", Barcode: "QR-CASE-1",
+			CostPrice: decimal.NewFromInt(10), SellingPrice: decimal.NewFromInt(20),
+			StockQuantity: 5, IsDefault: true, IsActive: true,
+		}},
+	}
+	if _, err := repo.Create(ctx, p); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+
+	updated, err := uc.UpdateProduct(ctx, UpdateProductDTO{
+		ID:            p.ID,
+		Name:          "Чехол",
+		SKU:           "CASE-2",
+		QRCode:        "QR-CASE-2",
+		CostPrice:     decimal.NewFromInt(12),
+		SellingPrice:  decimal.NewFromInt(25),
+		StockQuantity: 40,
+		MinStockAlert: 3,
+	})
+	if err != nil {
+		t.Fatalf("update: %v", err)
+	}
+
+	if updated.HasVariants {
+		t.Errorf("simple product must stay without variants after edit")
+	}
+	stored := repo.byID[p.ID]
+	if len(stored.Variants) != 1 {
+		t.Fatalf("expected exactly one default variant, got %d", len(stored.Variants))
+	}
+	v := stored.Variants[0]
+	if v.ID != defaultID {
+		t.Errorf("default variant ID must be kept, got %s want %s", v.ID, defaultID)
+	}
+	if !v.IsDefault || v.SKU != "CASE-2" || v.Barcode != "QR-CASE-2" {
+		t.Errorf("default variant codes not mirrored: %+v", v)
+	}
+	if !v.SellingPrice.Equal(decimal.NewFromInt(25)) || !v.CostPrice.Equal(decimal.NewFromInt(12)) {
+		t.Errorf("default variant prices not mirrored: selling=%s cost=%s", v.SellingPrice, v.CostPrice)
+	}
+	if v.StockQuantity != 40 || v.MinStockAlert != 3 {
+		t.Errorf("default variant stock not mirrored: stock=%d min=%d", v.StockQuantity, v.MinStockAlert)
+	}
+}
+
+// Editing a product with variants must keep the variant IDs the client sends,
+// so carts and past orders keep pointing at live variants.
+func TestUpdateProductKeepsVariantIDs(t *testing.T) {
+	repo := newMockProductRepo()
+	uc := NewProductUsecase(repo)
+	ctx := context.Background()
+
+	sizeM, sizeL := uuid.New(), uuid.New()
+	p := &domain.Product{
+		Name: "Футболка", SKU: "TS", QRCode: "TS",
+		SellingPrice: decimal.NewFromInt(100), HasVariants: true,
+		Variants: []domain.ProductVariant{
+			{ID: sizeM, SKU: "TS-M", Barcode: "TS-M", StockQuantity: 3, IsActive: true},
+			{ID: sizeL, SKU: "TS-L", Barcode: "TS-L", StockQuantity: 4, IsActive: true},
+		},
+	}
+	if _, err := repo.Create(ctx, p); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+
+	_, err := uc.UpdateProduct(ctx, UpdateProductDTO{
+		ID: p.ID, Name: "Футболка", SKU: "TS", QRCode: "TS",
+		SellingPrice: decimal.NewFromInt(110), HasVariants: true,
+		Variants: []CreateProductVariantDTO{
+			{ID: &sizeM, SKU: "TS-M", Barcode: "TS-M", SellingPrice: decimal.NewFromInt(110), StockQuantity: 3},
+			{ID: &sizeL, SKU: "TS-L", Barcode: "TS-L", SellingPrice: decimal.NewFromInt(110), StockQuantity: 9},
+			{SKU: "TS-XL", Barcode: "TS-XL", SellingPrice: decimal.NewFromInt(110), StockQuantity: 1},
+		},
+	})
+	if err != nil {
+		t.Fatalf("update: %v", err)
+	}
+
+	got := repo.byID[p.ID].Variants
+	if len(got) != 3 {
+		t.Fatalf("expected 3 variants, got %d", len(got))
+	}
+	if got[0].ID != sizeM || got[1].ID != sizeL {
+		t.Errorf("existing variant IDs were not kept: %s, %s", got[0].ID, got[1].ID)
+	}
+	if got[2].ID != uuid.Nil {
+		t.Errorf("new variant must not get an ID before the repository assigns one, got %s", got[2].ID)
 	}
 }

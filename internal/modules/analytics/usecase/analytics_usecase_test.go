@@ -92,8 +92,8 @@ func TestAnalytics_DateRangeValidation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected no error on empty dates, got %v", err)
 	}
-	now := time.Now().UTC()
-	expectedMonthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC).Format("2006-01-02")
+	now := time.Now().In(time.Local)
+	expectedMonthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.Local).Format("2006-01-02")
 	if fFrom != expectedMonthStart {
 		t.Errorf("expected from date %q, got %q", expectedMonthStart, fFrom)
 	}

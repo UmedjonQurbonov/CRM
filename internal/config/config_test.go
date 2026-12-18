@@ -51,3 +51,27 @@ func TestConfigLoadCustomEnv(t *testing.T) {
 		t.Errorf("expected custom DB name custom_crm, got %s", cfg.Database.Name)
 	}
 }
+
+func TestConfigRejectsWeakJWTSecretInProduction(t *testing.T) {
+	t.Setenv("SERVER_ENV", "production")
+
+	for _, secret := range []string{defaultJWTSecret, "too-short-secret"} {
+		t.Setenv("JWT_SECRET", secret)
+		if _, err := Load(); err == nil {
+			t.Errorf("expected production config with JWT_SECRET %q to be rejected", secret)
+		}
+	}
+
+	t.Setenv("JWT_SECRET", "0123456789abcdef0123456789abcdef0123456789abcdef")
+	if _, err := Load(); err != nil {
+		t.Errorf("expected strong JWT_SECRET to be accepted, got %v", err)
+	}
+}
+
+func TestConfigAllowsDefaultSecretInDevelopment(t *testing.T) {
+	t.Setenv("SERVER_ENV", "development")
+	t.Setenv("JWT_SECRET", defaultJWTSecret)
+	if _, err := Load(); err != nil {
+		t.Errorf("expected development config to load, got %v", err)
+	}
+}

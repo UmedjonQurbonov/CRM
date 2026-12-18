@@ -94,8 +94,10 @@ func (u *AuthUsecase) RefreshToken(ctx context.Context, refreshToken, deviceInfo
 		return nil, domain.ErrUnauthorized
 	}
 
+	// Token rotation: atomically take the old session out of the store, so the
+	// same refresh token can never be exchanged twice.
 	tokenHash := u.tokenService.HashToken(refreshToken)
-	session, err := u.sessionRepo.GetSessionByTokenHash(ctx, tokenHash)
+	session, err := u.sessionRepo.ConsumeSession(ctx, tokenHash)
 	if err != nil {
 		if errors.Is(err, domain.ErrSessionNotFound) {
 			return nil, domain.ErrUnauthorized
@@ -104,22 +106,15 @@ func (u *AuthUsecase) RefreshToken(ctx context.Context, refreshToken, deviceInfo
 	}
 
 	if session.IsExpired() {
-		_ = u.sessionRepo.DeleteSession(ctx, tokenHash)
 		return nil, domain.ErrSessionExpired
 	}
 
 	user, err := u.userRepo.GetByID(ctx, session.UserID)
 	if err != nil {
 		if errors.Is(err, domain.ErrUserNotFound) {
-			_ = u.sessionRepo.DeleteSession(ctx, tokenHash)
 			return nil, domain.ErrUnauthorized
 		}
 		return nil, err
-	}
-
-	// Token rotation: delete old refresh token session
-	if err := u.sessionRepo.DeleteSession(ctx, tokenHash); err != nil {
-		return nil, fmt.Errorf("failed to revoke old session: %w", err)
 	}
 
 	// Generate new token pair

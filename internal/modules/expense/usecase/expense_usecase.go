@@ -44,9 +44,11 @@ func (uc *ExpenseUsecase) CreateExpense(
 		return nil, domain.ErrInvalidExpenseAmount
 	}
 
-	expenseDate := time.Now().UTC().Truncate(24 * time.Hour)
+	// Default to today's date in the store's timezone (not UTC).
+	now := time.Now().In(time.Local)
+	expenseDate := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local)
 	if strings.TrimSpace(dto.ExpenseDate) != "" {
-		parsedDate, err := time.Parse("2006-01-02", strings.TrimSpace(dto.ExpenseDate))
+		parsedDate, err := time.ParseInLocation("2006-01-02", strings.TrimSpace(dto.ExpenseDate), time.Local)
 		if err != nil {
 			return nil, domain.ErrValidation
 		}

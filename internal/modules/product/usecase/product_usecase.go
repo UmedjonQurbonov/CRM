@@ -41,6 +41,26 @@ func (u *ProductUsecase) CreateProduct(ctx context.Context, dto CreateProductDTO
 		SellingPrice:  dto.SellingPrice,
 		StockQuantity: dto.StockQuantity,
 		MinStockAlert: dto.MinStockAlert,
+		Attributes:    dto.Attributes,
+		HasVariants:   dto.HasVariants || len(dto.Variants) > 0,
+	}
+
+	for _, v := range dto.Variants {
+		vSKU := strings.TrimSpace(v.SKU)
+		vBarcode := strings.TrimSpace(v.Barcode)
+		if vBarcode == "" {
+			vBarcode = vSKU
+		}
+		product.Variants = append(product.Variants, domain.ProductVariant{
+			SKU:           vSKU,
+			Barcode:       vBarcode,
+			CostPrice:     v.CostPrice,
+			SellingPrice:  v.SellingPrice,
+			StockQuantity: v.StockQuantity,
+			MinStockAlert: v.MinStockAlert,
+			OptionValues:  v.OptionValues,
+			IsDefault:     v.IsDefault,
+		})
 	}
 
 	if err := product.Validate(); err != nil {
@@ -120,6 +140,47 @@ func (u *ProductUsecase) UpdateProduct(ctx context.Context, dto UpdateProductDTO
 	product.SellingPrice = dto.SellingPrice
 	product.StockQuantity = dto.StockQuantity
 	product.MinStockAlert = dto.MinStockAlert
+	if dto.Attributes != nil {
+		product.Attributes = dto.Attributes
+	}
+	product.HasVariants = dto.HasVariants || len(dto.Variants) > 0
+
+	if !product.HasVariants {
+		// Simple product: the POS sells through a single default variant, so it must
+		// mirror the product's SKU, barcode, prices and stock exactly.
+		var defaultID uuid.UUID
+		for _, v := range product.Variants {
+			if v.IsDefault {
+				defaultID = v.ID
+				break
+			}
+		}
+		product.Variants = []domain.ProductVariant{simpleDefaultVariant(product, defaultID)}
+	} else if len(dto.Variants) > 0 {
+		product.Variants = nil
+		for _, v := range dto.Variants {
+			vSKU := strings.TrimSpace(v.SKU)
+			vBarcode := strings.TrimSpace(v.Barcode)
+			if vBarcode == "" {
+				vBarcode = vSKU
+			}
+			var vID uuid.UUID
+			if v.ID != nil {
+				vID = *v.ID
+			}
+			product.Variants = append(product.Variants, domain.ProductVariant{
+				ID:            vID,
+				SKU:           vSKU,
+				Barcode:       vBarcode,
+				CostPrice:     v.CostPrice,
+				SellingPrice:  v.SellingPrice,
+				StockQuantity: v.StockQuantity,
+				MinStockAlert: v.MinStockAlert,
+				OptionValues:  v.OptionValues,
+				IsDefault:     v.IsDefault,
+			})
+		}
+	}
 
 	if err := product.Validate(); err != nil {
 		return nil, err
@@ -131,6 +192,63 @@ func (u *ProductUsecase) UpdateProduct(ctx context.Context, dto UpdateProductDTO
 	}
 
 	return ToProductResponseDTO(updated, "owner"), nil
+}
+
+// simpleDefaultVariant builds the default variant that mirrors a product without variants.
+func simpleDefaultVariant(p *domain.Product, id uuid.UUID) domain.ProductVariant {
+	return domain.ProductVariant{
+		ID:            id,
+		ProductID:     p.ID,
+		SKU:           p.SKU,
+		Barcode:       p.QRCode,
+		CostPrice:     p.CostPrice,
+		SellingPrice:  p.SellingPrice,
+		StockQuantity: p.StockQuantity,
+		MinStockAlert: p.MinStockAlert,
+		OptionValues:  map[string]string{},
+		IsDefault:     true,
+		IsActive:      true,
+	}
+}
+
+// GetVariantByBarcode retrieves a product and matching variant by scanned barcode.
+func (u *ProductUsecase) GetVariantByBarcode(ctx context.Context, barcode string, callerRole string) (*ProductResponseDTO, *ProductVariantResponseDTO, error) {
+	clean := strings.TrimSpace(barcode)
+	if clean == "" {
+		return nil, nil, domain.ErrValidation
+	}
+
+	prod, variant, err := u.productRepo.GetVariantByBarcode(ctx, clean)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	prodDTO := ToProductResponseDTO(prod, callerRole)
+	var varDTO *ProductVariantResponseDTO
+	if variant != nil {
+		varDTO = ToProductVariantResponseDTO(variant, callerRole)
+		varID := variant.ID.String()
+		prodDTO.MatchedVariantID = &varID
+	}
+
+	return prodDTO, varDTO, nil
+}
+
+// RestockVariant increments stock quantity of a specific variant.
+func (u *ProductUsecase) RestockVariant(ctx context.Context, variantID uuid.UUID, addedQty int, newCostPrice *decimal.Decimal) (*ProductVariantResponseDTO, error) {
+	if variantID == uuid.Nil || addedQty <= 0 {
+		return nil, domain.ErrInvalidQuantity
+	}
+	if newCostPrice != nil && newCostPrice.IsNegative() {
+		return nil, domain.ErrInvalidPrice
+	}
+
+	v, err := u.productRepo.RestockVariant(ctx, variantID, addedQty, newCostPrice)
+	if err != nil {
+		return nil, err
+	}
+
+	return ToProductVariantResponseDTO(v, "owner"), nil
 }
 
 // RestockProduct increases stock quantity and optionally updates cost price.

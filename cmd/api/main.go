@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
+	_ "time/tzdata" // embedded zone database, so APP_TIMEZONE works on any host
 
 	_ "github.com/UmedjonQurbonov/CRM/docs"
 	"github.com/UmedjonQurbonov/CRM/internal/config"
@@ -76,6 +77,15 @@ func main() {
 	}
 
 	log.Printf("Starting CRM API server in %s mode...", cfg.Server.Env)
+
+	// Business days (date filters, reports, default expense date) follow the
+	// store's local time, not UTC. All "YYYY-MM-DD" parsing uses time.Local.
+	loc, err := time.LoadLocation(cfg.Server.Timezone)
+	if err != nil {
+		log.Fatalf("invalid APP_TIMEZONE %q: %v", cfg.Server.Timezone, err)
+	}
+	time.Local = loc
+	log.Printf("Business timezone: %s", loc)
 
 	// 2. Initialize PostgreSQL connection pool
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
