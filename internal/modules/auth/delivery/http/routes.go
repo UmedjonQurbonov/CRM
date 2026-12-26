@@ -19,6 +19,7 @@ func RegisterRoutes(
 		r.Post("/login", authHandler.Login)
 		r.Post("/refresh", authHandler.Refresh)
 		r.With(authMiddleware).Post("/logout", authHandler.Logout)
+		r.With(authMiddleware).Post("/change-password", authHandler.ChangePassword)
 	})
 
 	r.Route("/sellers", func(r chi.Router) {

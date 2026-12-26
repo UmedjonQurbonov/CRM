@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/UmedjonQurbonov/CRM/internal/modules/auth/domain"
 	"github.com/UmedjonQurbonov/CRM/internal/platform/hasher"
@@ -18,6 +19,28 @@ type AuthUsecase struct {
 	sessionRepo  SessionRepository
 	hasher       hasher.PasswordHasher
 	tokenService *TokenService
+	limiter      *attemptLimiter
+}
+
+const (
+	minPasswordLength = 8
+	maxPasswordBytes  = 72 // bcrypt ignores or rejects anything longer
+	maxPhoneLength    = 32
+)
+
+// Passwords printed in the public docs or tried first by anyone guessing.
+var wellKnownPasswords = map[string]bool{
+	"adminpass123!":  true,
+	"sellerpass123!": true,
+	"12345678":       true,
+	"123456789":      true,
+	"1234567890":     true,
+	"password":       true,
+	"password1":      true,
+	"qwerty123":      true,
+	"qwertyuiop":     true,
+	"11111111":       true,
+	"00000000":       true,
 }
 
 func NewAuthUsecase(
@@ -31,14 +54,20 @@ func NewAuthUsecase(
 		sessionRepo:  sessionRepo,
 		hasher:       hasher,
 		tokenService: tokenService,
+		limiter:      newAttemptLimiter(),
 	}
 }
 
 // Login authenticates user with phone & password and creates a new session.
-func (u *AuthUsecase) Login(ctx context.Context, phone, password, deviceInfo string) (*TokenPair, *domain.User, error) {
-	phone = strings.TrimSpace(phone)
-	if phone == "" || strings.TrimSpace(password) == "" {
+func (u *AuthUsecase) Login(ctx context.Context, phone, password, deviceInfo, clientIP string) (*TokenPair, *domain.User, error) {
+	phone = normalizePhone(phone)
+	if phone == "" || len(phone) > maxPhoneLength || strings.TrimSpace(password) == "" {
 		return nil, nil, domain.ErrInvalidCredentials
+	}
+
+	rules := u.limiter.loginRules(phone, clientIP)
+	if wait := u.limiter.take(rules); wait > 0 {
+		return nil, nil, &domain.TooManyAttemptsError{RetryAfter: wait}
 	}
 
 	user, err := u.userRepo.GetByPhone(ctx, phone)
@@ -52,15 +81,67 @@ func (u *AuthUsecase) Login(ctx context.Context, phone, password, deviceInfo str
 	if err := u.hasher.Compare(user.PasswordHash, password); err != nil {
 		return nil, nil, domain.ErrInvalidCredentials
 	}
+	u.limiter.reset(rules)
 
+	tokens, err := u.startSession(ctx, user, deviceInfo)
+	if err != nil {
+		return nil, nil, err
+	}
+	return tokens, user, nil
+}
+
+// ChangePassword replaces the user's password, signs out every device and
+// returns a fresh session for the one that made the change.
+func (u *AuthUsecase) ChangePassword(ctx context.Context, userID uuid.UUID, currentPassword, newPassword, deviceInfo string) (*TokenPair, error) {
+	if utf8.RuneCountInString(newPassword) < minPasswordLength ||
+		len(newPassword) > maxPasswordBytes ||
+		strings.TrimSpace(newPassword) != newPassword ||
+		wellKnownPasswords[strings.ToLower(newPassword)] {
+		return nil, domain.ErrWeakPassword
+	}
+
+	user, err := u.userRepo.GetByID(ctx, userID)
+	if err != nil {
+		if errors.Is(err, domain.ErrUserNotFound) {
+			return nil, domain.ErrUnauthorized
+		}
+		return nil, err
+	}
+
+	rules := changePasswordRules(userID.String())
+	if wait := u.limiter.take(rules); wait > 0 {
+		return nil, &domain.TooManyAttemptsError{RetryAfter: wait}
+	}
+	if err := u.hasher.Compare(user.PasswordHash, currentPassword); err != nil {
+		return nil, domain.ErrWrongPassword
+	}
+	u.limiter.reset(rules)
+
+	if newPassword == currentPassword {
+		return nil, domain.ErrSamePassword
+	}
+
+	hash, err := u.hasher.Hash(newPassword)
+	if err != nil {
+		return nil, fmt.Errorf("failed to hash new password: %w", err)
+	}
+	if err := u.userRepo.UpdatePassword(ctx, userID, hash); err != nil {
+		return nil, err
+	}
+
+	return u.startSession(ctx, user, deviceInfo)
+}
+
+// startSession issues an access token and stores a new refresh session.
+func (u *AuthUsecase) startSession(ctx context.Context, user *domain.User, deviceInfo string) (*TokenPair, error) {
 	accessToken, err := u.tokenService.GenerateAccessToken(user)
 	if err != nil {
-		return nil, nil, fmt.Errorf("failed to generate access token: %w", err)
+		return nil, fmt.Errorf("failed to generate access token: %w", err)
 	}
 
 	refreshToken, err := u.tokenService.GenerateRefreshToken()
 	if err != nil {
-		return nil, nil, fmt.Errorf("failed to generate refresh token: %w", err)
+		return nil, fmt.Errorf("failed to generate refresh token: %w", err)
 	}
 
 	tokenHash := u.tokenService.HashToken(refreshToken)
@@ -74,7 +155,7 @@ func (u *AuthUsecase) Login(ctx context.Context, phone, password, deviceInfo str
 	}
 
 	if err := u.sessionRepo.CreateSession(ctx, session); err != nil {
-		return nil, nil, fmt.Errorf("failed to persist refresh session: %w", err)
+		return nil, fmt.Errorf("failed to persist refresh session: %w", err)
 	}
 
 	tokens := &TokenPair{
@@ -84,7 +165,7 @@ func (u *AuthUsecase) Login(ctx context.Context, phone, password, deviceInfo str
 		TokenType:    "Bearer",
 	}
 
-	return tokens, user, nil
+	return tokens, nil
 }
 
 // RefreshToken validates an existing refresh token, rotates it, and issues new tokens.

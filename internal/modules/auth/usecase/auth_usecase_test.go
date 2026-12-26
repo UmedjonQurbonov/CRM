@@ -36,6 +36,8 @@ type mockUserRepo struct {
 	byPhone map[string]*domain.User
 	byID    map[uuid.UUID]*domain.User
 	count   int64
+	// sessions, when set, are ended by UpdatePassword as in the real repository
+	sessions *mockSessionRepo
 }
 
 func newMockUserRepo() *mockUserRepo {
@@ -90,6 +92,18 @@ func (m *mockUserRepo) UpdateCommissionRate(ctx context.Context, id uuid.UUID, r
 		return domain.ErrUserNotFound
 	}
 	u.CommissionRate = rate
+	return nil
+}
+
+func (m *mockUserRepo) UpdatePassword(ctx context.Context, id uuid.UUID, passwordHash string) error {
+	u, ok := m.byID[id]
+	if !ok {
+		return domain.ErrUserNotFound
+	}
+	u.PasswordHash = passwordHash
+	if m.sessions != nil {
+		return m.sessions.DeleteUserSessions(ctx, id)
+	}
 	return nil
 }
 
@@ -163,7 +177,7 @@ func TestAuthUsecase_Login_Success(t *testing.T) {
 
 	usecase := NewAuthUsecase(userRepo, sessionRepo, hasher, tokenService)
 
-	tokens, user, err := usecase.Login(ctx, "+992900000000", "Secret123!", "Chrome/Mac")
+	tokens, user, err := usecase.Login(ctx, "+992900000000", "Secret123!", "Chrome/Mac", "10.0.0.1")
 	if err != nil {
 		t.Fatalf("expected login success, got error: %v", err)
 	}
@@ -200,7 +214,7 @@ func TestAuthUsecase_Login_InvalidPassword(t *testing.T) {
 
 	usecase := NewAuthUsecase(userRepo, sessionRepo, hasher, tokenService)
 
-	_, _, err := usecase.Login(ctx, "+992900000000", "WrongPassword", "Chrome")
+	_, _, err := usecase.Login(ctx, "+992900000000", "WrongPassword", "Chrome", "10.0.0.1")
 	if err != domain.ErrInvalidCredentials {
 		t.Errorf("expected ErrInvalidCredentials, got %v", err)
 	}

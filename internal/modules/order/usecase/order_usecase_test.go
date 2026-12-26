@@ -36,6 +36,10 @@ func (m *mockUserRepoForOrder) ListSellers(ctx context.Context) ([]*authDomain.U
 func (m *mockUserRepoForOrder) UpdateCommissionRate(ctx context.Context, id uuid.UUID, rate decimal.Decimal) error {
 	return nil
 }
+func (m *mockUserRepoForOrder) UpdatePassword(ctx context.Context, id uuid.UUID, passwordHash string) error {
+	return nil
+}
+
 func (m *mockUserRepoForOrder) Count(ctx context.Context) (int64, error) {
 	return int64(len(m.users)), nil
 }

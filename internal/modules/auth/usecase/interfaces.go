@@ -15,6 +15,8 @@ type UserRepository interface {
 	GetByPhone(ctx context.Context, phone string) (*domain.User, error)
 	ListSellers(ctx context.Context) ([]*domain.User, error)
 	UpdateCommissionRate(ctx context.Context, id uuid.UUID, rate decimal.Decimal) error
+	// UpdatePassword stores the new hash and ends all sessions of the user.
+	UpdatePassword(ctx context.Context, id uuid.UUID, passwordHash string) error
 	Count(ctx context.Context) (int64, error)
 }
 

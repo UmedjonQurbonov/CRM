@@ -179,6 +179,26 @@ func (r *PostgresUserRepository) UpdateCommissionRate(ctx context.Context, id uu
 	return nil
 }
 
+// UpdatePassword stores the new hash and ends all sessions of the user in one
+// transaction, so an old session cannot outlive the old password.
+func (r *PostgresUserRepository) UpdatePassword(ctx context.Context, id uuid.UUID, passwordHash string) error {
+	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+		cmdTag, err := tx.Exec(ctx,
+			`UPDATE users SET password_hash = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2`,
+			passwordHash, id)
+		if err != nil {
+			return fmt.Errorf("failed to update password: %w", err)
+		}
+		if cmdTag.RowsAffected() == 0 {
+			return domain.ErrUserNotFound
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM refresh_sessions WHERE user_id = $1`, id); err != nil {
+			return fmt.Errorf("failed to end user sessions: %w", err)
+		}
+		return nil
+	})
+}
+
 func (r *PostgresUserRepository) Count(ctx context.Context) (int64, error) {
 	query := `SELECT COUNT(*) FROM users`
 	var count int64

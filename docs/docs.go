@@ -232,6 +232,69 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/auth/change-password": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Changes the signed-in user's password, signs out all devices and returns new tokens for this one.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Auth"
+                ],
+                "summary": "Change Own Password",
+                "parameters": [
+                    {
+                        "description": "Current and new password",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/http.ChangePasswordRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/http.RefreshResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/response.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/response.ErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "Too Many Requests",
+                        "schema": {
+                            "$ref": "#/definitions/response.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/auth/login": {
             "post": {
                 "description": "Authenticates user by phone and password, issuing access and refresh tokens.",
@@ -271,6 +334,12 @@ const docTemplate = `{
                     },
                     "401": {
                         "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/response.ErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "Too Many Requests",
                         "schema": {
                             "$ref": "#/definitions/response.ErrorResponse"
                         }
@@ -380,6 +449,177 @@ const docTemplate = `{
                     },
                     "401": {
                         "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/response.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/expense-categories": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Retrieve all user-managed expense categories. Owner only.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Expense Categories"
+                ],
+                "summary": "List Expense Categories",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/usecase.ExpenseCategoryResponseDTO"
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/response.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/response.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Create a new user-managed expense category. Owner only.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Expense Categories"
+                ],
+                "summary": "Create Expense Category",
+                "parameters": [
+                    {
+                        "description": "Category payload",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/http.CreateCategoryRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/usecase.ExpenseCategoryResponseDTO"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/response.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/response.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/response.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/response.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/expense-categories/{id}": {
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Remove an expense category by UUID. Owner only.",
+                "tags": [
+                    "Expense Categories"
+                ],
+                "summary": "Delete Expense Category",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Category UUID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/response.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/response.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/response.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
                         "schema": {
                             "$ref": "#/definitions/response.ErrorResponse"
                         }
@@ -868,7 +1108,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Browse catalog with optional search, low stock filter, and pagination. Cost price is masked to 0.00 for sellers.",
+                "description": "Browse catalog with optional search, category, low stock filter, and pagination. Cost price is masked to 0.00 for sellers.",
                 "produces": [
                     "application/json"
                 ],
@@ -884,9 +1124,21 @@ const docTemplate = `{
                         "in": "query"
                     },
                     {
+                        "type": "string",
+                        "description": "Filter by category name",
+                        "name": "category",
+                        "in": "query"
+                    },
+                    {
                         "type": "boolean",
                         "description": "Filter products where stock \u003c= min_stock_alert",
                         "name": "low_stock",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "Filter products where stock \u003e 0",
+                        "name": "in_stock",
                         "in": "query"
                     },
                     {
@@ -1051,6 +1303,146 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/products/upload-image": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Uploads an image file (up to 10MB, JPG/PNG/WebP) and returns its storage URL. Owner only.",
+                "consumes": [
+                    "multipart/form-data"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Products"
+                ],
+                "summary": "Upload Any Product Image",
+                "parameters": [
+                    {
+                        "type": "file",
+                        "description": "Image file",
+                        "name": "file",
+                        "in": "formData",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/response.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/response.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/response.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/products/variants/{id}/restock": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Replenish stock quantity of a specific product variant (Owner only).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Products"
+                ],
+                "summary": "Restock Variant",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Variant UUID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Restock payload",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/http.RestockProductRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/usecase.ProductVariantResponseDTO"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/response.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/response.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/response.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/response.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/products/{id}": {
             "put": {
                 "security": [
@@ -1133,6 +1525,83 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/products/{id}/image": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Upload and save product picture (Owner only). Supports JPEG, PNG, WebP up to 10MB.",
+                "consumes": [
+                    "multipart/form-data"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Products"
+                ],
+                "summary": "Upload Product Photo",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Product UUID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "file",
+                        "description": "Image file",
+                        "name": "file",
+                        "in": "formData",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/response.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/response.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/response.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/response.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/products/{id}/qr-image": {
             "get": {
                 "security": [
@@ -1162,6 +1631,82 @@ const docTemplate = `{
                         "description": "PNG image",
                         "schema": {
                             "type": "file"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/response.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/response.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/response.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/response.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/response.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/products/{id}/restock": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Replenish stock quantity of an existing product (Owner only).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Products"
+                ],
+                "summary": "Restock Product",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Product UUID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Restock payload",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/http.RestockProductRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/usecase.ProductResponseDTO"
                         }
                     },
                     "400": {
@@ -1482,6 +2027,28 @@ const docTemplate = `{
                 }
             }
         },
+        "http.ChangePasswordRequest": {
+            "type": "object",
+            "properties": {
+                "current_password": {
+                    "type": "string",
+                    "example": "old password"
+                },
+                "new_password": {
+                    "type": "string",
+                    "example": "new password"
+                }
+            }
+        },
+        "http.CreateCategoryRequest": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "type": "string",
+                    "example": "Оборудование"
+                }
+            }
+        },
         "http.CreateExpenseRequest": {
             "type": "object",
             "properties": {
@@ -1506,9 +2073,26 @@ const docTemplate = `{
         "http.CreateProductRequest": {
             "type": "object",
             "properties": {
+                "attributes": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "category": {
+                    "type": "string",
+                    "example": "Аксессуары"
+                },
                 "cost_price": {
                     "type": "number",
                     "example": 15
+                },
+                "has_variants": {
+                    "type": "boolean"
+                },
+                "image_url": {
+                    "type": "string",
+                    "example": "/uploads/products/case.png"
                 },
                 "min_stock_alert": {
                     "type": "integer",
@@ -1533,6 +2117,12 @@ const docTemplate = `{
                 "stock_quantity": {
                     "type": "integer",
                     "example": 50
+                },
+                "variants": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/http.ProductVariantRequest"
+                    }
                 }
             }
         },
@@ -1654,6 +2244,46 @@ const docTemplate = `{
                 "total": {
                     "type": "integer",
                     "example": 100
+                },
+                "total_stock_profit": {
+                    "description": "Masked for seller",
+                    "type": "string",
+                    "example": "25000.00"
+                }
+            }
+        },
+        "http.ProductVariantRequest": {
+            "type": "object",
+            "properties": {
+                "barcode": {
+                    "type": "string"
+                },
+                "cost_price": {
+                    "type": "number"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "is_default": {
+                    "type": "boolean"
+                },
+                "min_stock_alert": {
+                    "type": "integer"
+                },
+                "option_values": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "selling_price": {
+                    "type": "number"
+                },
+                "sku": {
+                    "type": "string"
+                },
+                "stock_quantity": {
+                    "type": "integer"
                 }
             }
         },
@@ -1674,6 +2304,22 @@ const docTemplate = `{
                 }
             }
         },
+        "http.RestockProductRequest": {
+            "type": "object",
+            "properties": {
+                "cost_price": {
+                    "type": "number",
+                    "example": 14.5
+                },
+                "quantity": {
+                    "type": "integer",
+                    "example": 10
+                },
+                "variant_id": {
+                    "type": "string"
+                }
+            }
+        },
         "http.UpdateCommissionRequest": {
             "type": "object",
             "properties": {
@@ -1686,9 +2332,26 @@ const docTemplate = `{
         "http.UpdateProductRequest": {
             "type": "object",
             "properties": {
+                "attributes": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "category": {
+                    "type": "string",
+                    "example": "Аксессуары"
+                },
                 "cost_price": {
                     "type": "number",
                     "example": 16
+                },
+                "has_variants": {
+                    "type": "boolean"
+                },
+                "image_url": {
+                    "type": "string",
+                    "example": "/uploads/products/case.png"
                 },
                 "min_stock_alert": {
                     "type": "integer",
@@ -1713,6 +2376,12 @@ const docTemplate = `{
                 "stock_quantity": {
                     "type": "integer",
                     "example": 60
+                },
+                "variants": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/http.ProductVariantRequest"
+                    }
                 }
             }
         },
@@ -1829,6 +2498,15 @@ const docTemplate = `{
                 "quantity": {
                     "type": "integer",
                     "example": 2
+                },
+                "unit_price": {
+                    "description": "Optional custom price set by seller",
+                    "type": "number",
+                    "example": 23.5
+                },
+                "variant_id": {
+                    "type": "string",
+                    "example": "8ba7b810-9dad-11d1-80b4-00c04fd430c9"
                 }
             }
         },
@@ -1845,6 +2523,25 @@ const docTemplate = `{
                     "description": "cash, card, transfer",
                     "type": "string",
                     "example": "cash"
+                }
+            }
+        },
+        "usecase.ExpenseCategoryResponseDTO": {
+            "type": "object",
+            "properties": {
+                "created_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string",
+                    "example": "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
+                },
+                "name": {
+                    "type": "string",
+                    "example": "Аренда помещения"
+                },
+                "updated_at": {
+                    "type": "string"
                 }
             }
         },
@@ -1907,6 +2604,14 @@ const docTemplate = `{
                 "unit_price": {
                     "type": "string",
                     "example": "399.99"
+                },
+                "variant_id": {
+                    "type": "string",
+                    "example": "8ba7b810-9dad-11d1-80b4-00c04fd430c9"
+                },
+                "variant_title": {
+                    "type": "string",
+                    "example": "XL, Черный"
                 }
             }
         },
@@ -1958,6 +2663,16 @@ const docTemplate = `{
         "usecase.ProductResponseDTO": {
             "type": "object",
             "properties": {
+                "attributes": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "category": {
+                    "type": "string",
+                    "example": "Аксессуары"
+                },
                 "cost_price": {
                     "description": "Masked to \"0.00\" for role 'seller'",
                     "type": "string",
@@ -1966,9 +2681,16 @@ const docTemplate = `{
                 "created_at": {
                     "type": "string"
                 },
+                "has_variants": {
+                    "type": "boolean"
+                },
                 "id": {
                     "type": "string",
                     "example": "6ba7b810-9dad-11d1-80b4-00c04fd430c8"
+                },
+                "image_url": {
+                    "type": "string",
+                    "example": "/uploads/products/case.png"
                 },
                 "is_active": {
                     "type": "boolean",
@@ -1977,6 +2699,9 @@ const docTemplate = `{
                 "is_low_stock": {
                     "type": "boolean",
                     "example": false
+                },
+                "matched_variant_id": {
+                    "type": "string"
                 },
                 "min_stock_alert": {
                     "type": "integer",
@@ -2002,7 +2727,75 @@ const docTemplate = `{
                     "type": "integer",
                     "example": 50
                 },
+                "total_potential_profit": {
+                    "description": "Masked to \"0.00\" for 'seller'",
+                    "type": "string",
+                    "example": "500.00"
+                },
+                "unit_profit": {
+                    "description": "Masked to \"0.00\" for 'seller'",
+                    "type": "string",
+                    "example": "10.00"
+                },
                 "updated_at": {
+                    "type": "string"
+                },
+                "variants": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/usecase.ProductVariantResponseDTO"
+                    }
+                }
+            }
+        },
+        "usecase.ProductVariantResponseDTO": {
+            "type": "object",
+            "properties": {
+                "barcode": {
+                    "type": "string"
+                },
+                "cost_price": {
+                    "description": "Masked to \"0.00\" for role 'seller'",
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "is_active": {
+                    "type": "boolean"
+                },
+                "is_default": {
+                    "type": "boolean"
+                },
+                "is_low_stock": {
+                    "type": "boolean"
+                },
+                "min_stock_alert": {
+                    "type": "integer"
+                },
+                "option_title": {
+                    "type": "string"
+                },
+                "option_values": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "product_id": {
+                    "type": "string"
+                },
+                "selling_price": {
+                    "type": "string"
+                },
+                "sku": {
+                    "type": "string"
+                },
+                "stock_quantity": {
+                    "type": "integer"
+                },
+                "unit_profit": {
+                    "description": "Masked for seller",
                     "type": "string"
                 }
             }

@@ -35,7 +35,7 @@ func NewSellerUsecase(userRepo UserRepository, hasher hasher.PasswordHasher) *Se
 // CreateSeller validates input, hashes password, and creates a new seller.
 func (u *SellerUsecase) CreateSeller(ctx context.Context, dto CreateSellerDTO) (*domain.User, error) {
 	name := strings.TrimSpace(dto.Name)
-	phone := strings.TrimSpace(dto.Phone)
+	phone := normalizePhone(dto.Phone)
 	password := strings.TrimSpace(dto.Password)
 
 	if name == "" || phone == "" || password == "" {

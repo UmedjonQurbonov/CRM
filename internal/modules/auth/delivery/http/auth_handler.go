@@ -3,9 +3,13 @@ package http
 import (
 	"encoding/json"
 	"errors"
+	"math"
+	"net"
 	"net/http"
+	"strconv"
 
 	"github.com/UmedjonQurbonov/CRM/internal/delivery/http/response"
+	"github.com/UmedjonQurbonov/CRM/internal/middleware"
 	"github.com/UmedjonQurbonov/CRM/internal/modules/auth/domain"
 	"github.com/UmedjonQurbonov/CRM/internal/modules/auth/usecase"
 )
@@ -54,6 +58,12 @@ type LogoutRequest struct {
 	RefreshToken string `json:"refresh_token" example:"5e884898da28047151d0e56f8dc6292773603d0d6aabbdd62a11ef721d1542d8"`
 }
 
+// ChangePasswordRequest defines payload for changing the user's own password.
+type ChangePasswordRequest struct {
+	CurrentPassword string `json:"current_password" example:"old password"`
+	NewPassword     string `json:"new_password" example:"new password"`
+}
+
 // MessageResponse represents simple message output.
 type MessageResponse struct {
 	Message string `json:"message" example:"Success"`
@@ -69,6 +79,7 @@ type MessageResponse struct {
 // @Success 200 {object} AuthResponse
 // @Failure 400 {object} response.ErrorResponse
 // @Failure 401 {object} response.ErrorResponse
+// @Failure 429 {object} response.ErrorResponse
 // @Failure 500 {object} response.ErrorResponse
 // @Router /api/v1/auth/login [post]
 func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
@@ -79,8 +90,11 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	}
 
 	deviceInfo := r.UserAgent()
-	tokens, user, err := h.authUsecase.Login(r.Context(), req.Phone, req.Password, deviceInfo)
+	tokens, user, err := h.authUsecase.Login(r.Context(), req.Phone, req.Password, deviceInfo, clientIP(r))
 	if err != nil {
+		if writeTooManyAttempts(w, err) {
+			return
+		}
 		if errors.Is(err, domain.ErrInvalidCredentials) {
 			response.Error(w, http.StatusUnauthorized, "INVALID_CREDENTIALS", "Invalid phone or password", nil)
 			return
@@ -166,4 +180,75 @@ func (h *AuthHandler) Logout(w http.ResponseWriter, r *http.Request) {
 	}
 
 	response.JSON(w, http.StatusOK, MessageResponse{Message: "Logged out successfully"})
+}
+
+// ChangePassword godoc
+// @Summary Change Own Password
+// @Description Changes the signed-in user's password, signs out all devices and returns new tokens for this one.
+// @Tags Auth
+// @Security BearerAuth
+// @Accept json
+// @Produce json
+// @Param request body ChangePasswordRequest true "Current and new password"
+// @Success 200 {object} RefreshResponse
+// @Failure 400 {object} response.ErrorResponse
+// @Failure 401 {object} response.ErrorResponse
+// @Failure 429 {object} response.ErrorResponse
+// @Failure 500 {object} response.ErrorResponse
+// @Router /api/v1/auth/change-password [post]
+func (h *AuthHandler) ChangePassword(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.GetUserID(r.Context())
+	if !ok {
+		response.Error(w, http.StatusUnauthorized, "UNAUTHORIZED", "User is not authenticated", nil)
+		return
+	}
+
+	var req ChangePasswordRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		response.Error(w, http.StatusBadRequest, "INVALID_REQUEST", "Malformed JSON body", nil)
+		return
+	}
+
+	tokens, err := h.authUsecase.ChangePassword(r.Context(), userID, req.CurrentPassword, req.NewPassword, r.UserAgent())
+	if err != nil {
+		switch {
+		case writeTooManyAttempts(w, err):
+		// 400, not 401: the session is fine, and clients treat 401 as an expired token.
+		case errors.Is(err, domain.ErrWrongPassword):
+			response.Error(w, http.StatusBadRequest, "WRONG_PASSWORD", err.Error(), nil)
+		case errors.Is(err, domain.ErrWeakPassword):
+			response.Error(w, http.StatusBadRequest, "WEAK_PASSWORD", err.Error(), nil)
+		case errors.Is(err, domain.ErrSamePassword):
+			response.Error(w, http.StatusBadRequest, "SAME_PASSWORD", err.Error(), nil)
+		case errors.Is(err, domain.ErrUnauthorized), errors.Is(err, domain.ErrUserNotFound):
+			response.Error(w, http.StatusUnauthorized, "UNAUTHORIZED", "User is not authenticated", nil)
+		default:
+			response.Error(w, http.StatusInternalServerError, "INTERNAL_ERROR", "Failed to change password", nil)
+		}
+		return
+	}
+
+	response.JSON(w, http.StatusOK, RefreshResponse{Tokens: *tokens})
+}
+
+// writeTooManyAttempts answers 429 if err is a pause on password attempts.
+func writeTooManyAttempts(w http.ResponseWriter, err error) bool {
+	var tooMany *domain.TooManyAttemptsError
+	if !errors.As(err, &tooMany) {
+		return false
+	}
+	seconds := int(math.Ceil(tooMany.RetryAfter.Seconds()))
+	w.Header().Set("Retry-After", strconv.Itoa(seconds))
+	response.Error(w, http.StatusTooManyRequests, "TOO_MANY_ATTEMPTS", tooMany.Error(),
+		map[string]any{"retry_after_seconds": seconds})
+	return true
+}
+
+// clientIP returns the caller's address without the port. The RealIP middleware
+// has already applied the proxy headers to RemoteAddr.
+func clientIP(r *http.Request) string {
+	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+		return host
+	}
+	return r.RemoteAddr
 }
