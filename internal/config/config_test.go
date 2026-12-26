@@ -75,3 +75,20 @@ func TestConfigAllowsDefaultSecretInDevelopment(t *testing.T) {
 		t.Errorf("expected development config to load, got %v", err)
 	}
 }
+
+func TestConfigParsesCORSOrigins(t *testing.T) {
+	t.Setenv("CORS_ALLOWED_ORIGINS", " https://pos.example.tj , https://admin.example.tj ,")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	want := []string{"https://pos.example.tj", "https://admin.example.tj"}
+	if len(cfg.Server.CORSAllowedOrigins) != len(want) {
+		t.Fatalf("got %v, want %v", cfg.Server.CORSAllowedOrigins, want)
+	}
+	for i := range want {
+		if cfg.Server.CORSAllowedOrigins[i] != want[i] {
+			t.Errorf("origin %d: got %q, want %q", i, cfg.Server.CORSAllowedOrigins[i], want[i])
+		}
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"log"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/joho/godotenv"
@@ -20,12 +21,15 @@ type Config struct {
 
 // ServerConfig contains HTTP server configuration.
 type ServerConfig struct {
-	Port         string
-	Env          string
-	Timezone     string // IANA name used for business days (reports, date filters)
-	ReadTimeout  time.Duration
-	WriteTimeout time.Duration
-	IdleTimeout  time.Duration
+	Port     string
+	Env      string
+	Timezone string // IANA name used for business days (reports, date filters)
+	// CORSAllowedOrigins lists browser origins allowed to call the API.
+	// "*" allows any origin (development only).
+	CORSAllowedOrigins []string
+	ReadTimeout        time.Duration
+	WriteTimeout       time.Duration
+	IdleTimeout        time.Duration
 }
 
 // DatabaseConfig contains PostgreSQL connection settings.
@@ -69,12 +73,13 @@ func Load() (*Config, error) {
 
 	cfg := &Config{
 		Server: ServerConfig{
-			Port:         getEnv("SERVER_PORT", "8080"),
-			Env:          getEnv("SERVER_ENV", "development"),
-			Timezone:     getEnv("APP_TIMEZONE", "Asia/Dushanbe"),
-			ReadTimeout:  10 * time.Second,
-			WriteTimeout: 15 * time.Second,
-			IdleTimeout:  60 * time.Second,
+			Port:               getEnv("SERVER_PORT", "8080"),
+			Env:                getEnv("SERVER_ENV", "development"),
+			Timezone:           getEnv("APP_TIMEZONE", "Asia/Dushanbe"),
+			CORSAllowedOrigins: splitList(getEnv("CORS_ALLOWED_ORIGINS", "*")),
+			ReadTimeout:        10 * time.Second,
+			WriteTimeout:       15 * time.Second,
+			IdleTimeout:        60 * time.Second,
 		},
 		Database: DatabaseConfig{
 			Host:            getEnv("DB_HOST", "localhost"),
@@ -126,6 +131,17 @@ func (c *Config) validateProductionSecrets() error {
 		log.Println("WARNING: ADMIN_PASSWORD uses the well-known default value; set your own before the first start")
 	}
 	return nil
+}
+
+// splitList parses a comma-separated value, dropping empty entries.
+func splitList(val string) []string {
+	var out []string
+	for _, part := range strings.Split(val, ",") {
+		if p := strings.TrimSpace(part); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 func getEnv(key, defaultVal string) string {
